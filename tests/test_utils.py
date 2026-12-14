@@ -24,9 +24,17 @@ class TestUtils(unittest.TestCase):
 
     def test_setup_logging(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            setup_logging(log_dir=temp_dir, log_name="test.log")
-            log_file = os.path.join(temp_dir, "test.log")
-            self.assertTrue(os.path.exists(log_file))
+            try:
+                setup_logging(log_dir=temp_dir, log_name="test.log")
+                log_file = os.path.join(temp_dir, "test.log")
+                self.assertTrue(os.path.exists(log_file))
+            finally:
+                # Close FileHandler before TemporaryDirectory cleanup on Windows
+                import logging
+                root_logger = logging.getLogger()
+                for handler in list(root_logger.handlers):
+                    root_logger.removeHandler(handler)
+                    handler.close()
 
     def test_generate_research_report(self):
         with tempfile.TemporaryDirectory() as temp_dir:

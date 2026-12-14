@@ -83,9 +83,21 @@ def main():
         raw_dir = config.data.raw_dir
         processed_dir = config.data.processed_dir
         
-        # Pull data
+        # Check for an existing local 4-class dataset in raw_dir before downloading or generating synthetic data
+        has_local_raw = any(
+            os.path.isdir(os.path.join(raw_dir, cls))
+            and any(
+                f.lower().endswith((".png", ".jpg", ".jpeg"))
+                for f in os.listdir(os.path.join(raw_dir, cls))
+            )
+            for cls in CLASSES
+        )
+
         success = False
-        if not args.synthetic:
+        if not args.synthetic and has_local_raw:
+            logger.info(f"Found existing local dataset in {raw_dir}; skipping download and synthetic generation.")
+            success = True
+        elif not args.synthetic:
             success = download_real_dataset(raw_dir)
             
         if not success:
@@ -223,17 +235,8 @@ def main():
         plots_dir = os.path.join(config.logging.output_dir, "plots")
         plot_confusion_matrix(metrics["confusion_matrix"], CLASSES, os.path.join(plots_dir, f"{model_name}_confusion_matrix.png"))
         
-        # Collect actual target array and prediction arrays for curves
-        y_true, y_probs = [], []
-        model.eval()
-        with torch.no_grad():
-            for imgs, lbls, _ in test_loader:
-                imgs = imgs.to(device)
-                outputs = model(imgs)
-                probs = torch.softmax(outputs, dim=1).cpu().numpy()
-                y_true.extend(lbls.numpy().tolist())
-                y_probs.extend(probs.tolist())
-                
+        y_true = metrics["y_true"]
+        y_probs = metrics["y_probs"]
         plot_roc_curve(y_true, y_probs, CLASSES, os.path.join(plots_dir, f"{model_name}_roc_curve.png"))
         plot_precision_recall_curve(y_true, y_probs, CLASSES, os.path.join(plots_dir, f"{model_name}_pr_curve.png"))
         
@@ -289,21 +292,18 @@ def main():
         
         for cls_name, (dataset_idx, orig_img) in selected_samples.items():
             img_tensor, label, _ = test_dataset[dataset_idx]
-            # Add batch dim, load to device
             input_tensor = img_tensor.unsqueeze(0).to(device)
-            input_tensor.requires_grad = True
             
+            # Generate Grad-CAM for the predicted class so heatmap matches the displayed prediction
             with GradCAM(model, target_layer) as gcam:
-                heatmap = gcam.generate_heatmap(input_tensor, target_class=label)
+                heatmap = gcam.generate_heatmap(input_tensor, target_class=None)
+                probs = torch.softmax(gcam.last_logits, dim=1)[0]
                 
             colored_heatmap, blended = overlay_heatmap(heatmap, orig_img, alpha=0.4)
             
-            # Predict
-            with torch.no_grad():
-                out = model(input_tensor)
-                probs = torch.softmax(out, dim=1)[0]
-                pred_cls = CLASSES[torch.argmax(probs).item()]
-                confidence = float(probs[torch.argmax(probs).item()])
+            pred_idx = int(torch.argmax(probs).item())
+            pred_cls = CLASSES[pred_idx]
+            confidence = float(probs[pred_idx])
                 
             save_path = os.path.join(gradcam_out_dir, f"{model_name}_gradcam_{cls_name}.png")
             plot_gradcam_grid(orig_img, pred_cls, confidence, heatmap, blended, save_path)

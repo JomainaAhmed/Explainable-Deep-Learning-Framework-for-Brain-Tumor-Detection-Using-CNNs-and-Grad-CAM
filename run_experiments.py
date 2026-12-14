@@ -21,14 +21,20 @@ from src.visualization import (
 
 logger = logging.getLogger(__name__)
 
-def run_tuning_grid(config, args, train_dataset, val_dataset) -> list:
+def run_tuning_grid(config, args, train_dataset, val_dataset, tuning_config: Optional[ConfigNode] = None) -> list:
     """Runs a grid/subset of hyperparameter training runs."""
     logger.info("=== Starting Hyperparameter Tuning Sweep ===")
     
-    # Grid options
-    lrs = [0.1, 0.01, 0.001, 0.0001]
-    batch_sizes = [16, 32, 64]
-    optimizers = ["adam", "adamw", "sgd"]
+    # Grid options (loaded from tuning_config.yaml when provided)
+    if tuning_config and hasattr(tuning_config, "hyperparameters"):
+        hp = tuning_config.hyperparameters
+        lrs = list(getattr(hp, "learning_rates", [0.1, 0.01, 0.001, 0.0001]))
+        batch_sizes = list(getattr(hp, "batch_sizes", [16, 32, 64]))
+        optimizers = list(getattr(hp, "optimizers", ["adam", "adamw", "sgd"]))
+    else:
+        lrs = [0.1, 0.01, 0.001, 0.0001]
+        batch_sizes = [16, 32, 64]
+        optimizers = ["adam", "adamw", "sgd"]
     
     # If quick run, reduce search space drastically
     if args.quick_run:
@@ -90,20 +96,25 @@ def run_tuning_grid(config, args, train_dataset, val_dataset) -> list:
     return results
 
 
-def run_ablation_study(config, args, processed_dir) -> dict:
+def run_ablation_study(config, args, processed_dir, tuning_config: Optional[ConfigNode] = None) -> dict:
     """Trains and compares Model Variants A, B, C, and D."""
     logger.info("=== Starting Ablation Study Experiments ===")
     
-    ablations = {
-        "model_a": {"name": "No BatchNorm", "use_batch_norm": False, "dropout": 0.4, "use_aug": True},
-        "model_b": {"name": "No Dropout", "use_batch_norm": True, "dropout": 0.0, "use_aug": True},
-        "model_c": {"name": "No Data Aug", "use_batch_norm": True, "dropout": 0.4, "use_aug": False},
-        "model_d": {"name": "Full Architecture", "use_batch_norm": True, "dropout": 0.4, "use_aug": True}
-    }
+    if tuning_config and hasattr(tuning_config, "ablation"):
+        ablations = tuning_config.ablation.to_dict()
+    else:
+        ablations = {
+            "model_a": {"name": "No BatchNorm", "use_batch_norm": False, "dropout": 0.4, "use_aug": True},
+            "model_b": {"name": "No Dropout", "use_batch_norm": True, "dropout": 0.0, "use_aug": True},
+            "model_c": {"name": "No Data Aug", "use_batch_norm": True, "dropout": 0.4, "use_aug": False},
+            "model_d": {"name": "Full Architecture", "use_batch_norm": True, "dropout": 0.4, "use_aug": True}
+        }
     
     if args.quick_run:
         # Just run No BatchNorm and Full Architecture
         ablations = {
+            k: v for k, v in ablations.items() if k in ("model_a", "model_d")
+        } or {
             "model_a": {"name": "No BatchNorm", "use_batch_norm": False, "dropout": 0.4, "use_aug": True},
             "model_d": {"name": "Full Architecture", "use_batch_norm": True, "dropout": 0.4, "use_aug": True}
         }
@@ -321,6 +332,7 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> Tup
 def main():
     parser = argparse.ArgumentParser(description="CEREBRONET Automated Experiments Pipeline")
     parser.add_argument("--config", type=str, default="configs/base_config.yaml", help="Path to base config YAML")
+    parser.add_argument("--tuning_config", type=str, default="configs/tuning_config.yaml", help="Path to tuning/ablation config YAML")
     parser.add_argument("--epochs", type=int, default=3, help="Number of training epochs per trial")
     parser.add_argument("--quick_run", action="store_true", help="Minimize trials to complete execution rapidly")
     parser.add_argument("--temp_checkpoints", type=str, default="checkpoints/experiments", help="Folder to save experiment checkpoints")
@@ -331,6 +343,7 @@ def main():
     logger.info("Initializing CEREBRONET Experiments Runner...")
     
     config = load_config(args.config)
+    tuning_config = load_config(args.tuning_config) if os.path.exists(args.tuning_config) else None
     set_seed(config.train.seed)
     
     processed_dir = config.data.processed_dir
@@ -347,11 +360,11 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # 1. Hyperparameter Tuning
-    hp_results = run_tuning_grid(config, args, train_ds, val_ds)
+    hp_results = run_tuning_grid(config, args, train_ds, val_ds, tuning_config=tuning_config)
     plot_hyperparameter_comparison(hp_results, os.path.join(config.logging.output_dir, "plots", "hyperparameter_comparison.png"))
     
     # 2. Ablation Study
-    ablation_results = run_ablation_study(config, args, processed_dir)
+    ablation_results = run_ablation_study(config, args, processed_dir, tuning_config=tuning_config)
     plot_ablation_comparison(ablation_results, os.path.join(config.logging.output_dir, "plots", "ablation_comparison.png"))
     
     # 3. Data Augmentation Trials

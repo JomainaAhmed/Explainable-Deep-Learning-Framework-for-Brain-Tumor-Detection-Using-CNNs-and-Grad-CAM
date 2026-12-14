@@ -71,23 +71,40 @@ class BrainMRIDataset(Dataset):
 
 
 def download_real_dataset(dest_dir: str) -> bool:
-    """Attempts to download a public brain tumor dataset.
+    """Attempts to download a 4-class brain tumor MRI dataset when CEREBRONET_DATASET_URL is set.
+
     Returns:
-        bool: True if successful, False otherwise.
+        bool: True if a valid 4-class dataset archive was downloaded and extracted, False otherwise.
     """
     os.makedirs(dest_dir, exist_ok=True)
-    # We can try to download from a stable direct URL, e.g. a public release on GitHub or figshare
-    # For robust verification and speed, we support this but default to synthetic if it fails or if offline
-    url = "https://github.com/ultralytics/assets/releases/download/v0.0.0/brain-tumor.zip"
-    zip_path = os.path.join(dest_dir, "brain-tumor.zip")
-    
-    logger.info("Attempting to download public brain tumor dataset...")
+    url = os.environ.get("CEREBRONET_DATASET_URL", "").strip()
+    if not url:
+        logger.warning(
+            "No CEREBRONET_DATASET_URL configured. Place a real 4-class Brain MRI dataset "
+            "(subfolders: glioma, meningioma, pituitary, no_tumor) under %s before running --prepare.",
+            dest_dir,
+        )
+        return False
+
+    zip_path = os.path.join(dest_dir, "brain-tumor-dataset.zip")
+    logger.info(f"Downloading 4-class brain tumor dataset from {url}...")
     try:
         urllib.request.urlretrieve(url, zip_path)
         logger.info("Download completed. Extracting dataset...")
-        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+        with zipfile.ZipFile(zip_path, "r") as zip_ref:
             zip_ref.extractall(dest_dir)
         os.remove(zip_path)
+        has_classes = any(
+            os.path.isdir(os.path.join(dest_dir, c))
+            for c in (*CLASSES, "notumor")
+        )
+        if not has_classes:
+            logger.warning(
+                "Extracted archive in %s did not contain expected class folders (%s).",
+                dest_dir,
+                ", ".join(CLASSES),
+            )
+            return False
         logger.info("Extraction complete.")
         return True
     except Exception as e:
@@ -205,46 +222,67 @@ def generate_synthetic_mri_dataset(dest_dir: str, num_samples_per_class: int = 1
 def split_dataset(raw_dir: str, processed_dir: str, split_ratios: Tuple[float, float, float] = (0.7, 0.15, 0.15)) -> None:
     """Splits raw class folders into train/val/test splits."""
     logger.info(f"Splitting raw dataset from {raw_dir} into {processed_dir} with splits {split_ratios}...")
-    
-    # Remove existing split if it exists
-    if os.path.exists(processed_dir):
-        shutil.rmtree(processed_dir)
-        
+    logger.warning(
+        "split_dataset performs image-level random splitting. If your dataset has multiple 2D slices per patient, "
+        "ensure patient-level separation or preserve pre-defined patient splits to avoid leakage."
+    )
+
+    # Support Kaggle-style 'notumor' folder alias when 'no_tumor' is absent
+    notumor_alias = os.path.join(raw_dir, "notumor")
+    no_tumor_dir = os.path.join(raw_dir, "no_tumor")
+    if os.path.isdir(notumor_alias) and not os.path.exists(no_tumor_dir):
+        shutil.move(notumor_alias, no_tumor_dir)
+        logger.info("Renamed 'notumor' folder to 'no_tumor' to match framework class names.")
+
     train_ratio, val_ratio, test_ratio = split_ratios
     assert np.isclose(train_ratio + val_ratio + test_ratio, 1.0), "Split ratios must sum to 1.0"
-    
-    for split in ["train", "val", "test"]:
-        for cls in CLASSES:
-            os.makedirs(os.path.join(processed_dir, split, cls), exist_ok=True)
-            
+
+    class_files = {}
+    total_found = 0
     for cls in CLASSES:
         cls_dir = os.path.join(raw_dir, cls)
         if not os.path.isdir(cls_dir):
             logger.warning(f"Class folder {cls_dir} does not exist.")
+            class_files[cls] = []
             continue
-            
         images = [f for f in os.listdir(cls_dir) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
+        class_files[cls] = images
+        total_found += len(images)
+
+    if total_found == 0:
+        raise FileNotFoundError(f"No images found across class folders {CLASSES} in {raw_dir}.")
+
+    # Remove existing split only after confirming raw_dir has images
+    if os.path.exists(processed_dir):
+        shutil.rmtree(processed_dir)
+
+    for split in ["train", "val", "test"]:
+        for cls in CLASSES:
+            os.makedirs(os.path.join(processed_dir, split, cls), exist_ok=True)
+
+    for cls in CLASSES:
+        cls_dir = os.path.join(raw_dir, cls)
+        images = list(class_files[cls])
         random.shuffle(images)
-        
+
         n_total = len(images)
         n_train = int(n_total * train_ratio)
         n_val = int(n_total * val_ratio)
-        
+
         train_imgs = images[:n_train]
         val_imgs = images[n_train:n_train + n_val]
         test_imgs = images[n_train + n_val:]
-        
-        # Copy helper
+
         def copy_files(file_list, split_name):
             for filename in file_list:
                 src_path = os.path.join(cls_dir, filename)
                 dst_path = os.path.join(processed_dir, split_name, cls, filename)
                 shutil.copy2(src_path, dst_path)
-                
+
         copy_files(train_imgs, "train")
         copy_files(val_imgs, "val")
         copy_files(test_imgs, "test")
-        
+
     logger.info("Dataset split complete.")
 
 
@@ -266,24 +304,25 @@ def generate_dataset_statistics(processed_dir: str, output_report_path: str) -> 
         
     df = pd.DataFrame(records)
     
-    # Calculate pixel mean and standard deviation across train split
+    # Calculate pixel mean and standard deviation evenly across all classes in train split
     train_dir = os.path.join(processed_dir, "train")
     pixels = []
-    
-    # Sample up to 100 images to calculate approximate dataset statistics (prevents memory issues)
-    sample_count = 0
-    for root, _, files in os.walk(train_dir):
-        for f in files:
+    per_class_limit = 25
+
+    for cls in CLASSES:
+        cls_dir = os.path.join(train_dir, cls)
+        if not os.path.isdir(cls_dir):
+            continue
+        sampled = 0
+        for f in sorted(os.listdir(cls_dir)):
             if f.lower().endswith((".png", ".jpg", ".jpeg")):
-                img_path = os.path.join(root, f)
+                img_path = os.path.join(cls_dir, f)
                 img = cv2.imread(img_path, cv2.IMREAD_GRAYSCALE)
                 if img is not None:
                     pixels.append(img.flatten())
-                    sample_count += 1
-                if sample_count >= 100:
+                    sampled += 1
+                if sampled >= per_class_limit:
                     break
-        if sample_count >= 100:
-            break
             
     if pixels:
         all_pixels = np.concatenate(pixels)
@@ -317,9 +356,12 @@ def generate_dataset_statistics(processed_dir: str, output_report_path: str) -> 
         
         f.write("### Splits Allocation percentages:\n")
         total_count = pivot_df["Total"].sum()
-        f.write(f"- Train: {pivot_df['train'].sum() / total_count * 100:.1f}%\n")
-        f.write(f"- Validation: {pivot_df['val'].sum() / total_count * 100:.1f}%\n")
-        f.write(f"- Test: {pivot_df['test'].sum() / total_count * 100:.1f}%\n")
+        if total_count > 0:
+            f.write(f"- Train: {pivot_df['train'].sum() / total_count * 100:.1f}%\n")
+            f.write(f"- Validation: {pivot_df['val'].sum() / total_count * 100:.1f}%\n")
+            f.write(f"- Test: {pivot_df['test'].sum() / total_count * 100:.1f}%\n")
+        else:
+            f.write("- No images found.\n")
         
     logger.info(f"Dataset stats report saved to {output_report_path}")
     return stats

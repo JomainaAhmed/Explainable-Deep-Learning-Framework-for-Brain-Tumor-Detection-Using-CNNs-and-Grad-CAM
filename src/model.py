@@ -14,7 +14,7 @@ class ConvBlock(nn.Module):
         layers.append(nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=not use_batch_norm))
         if use_batch_norm:
             layers.append(nn.BatchNorm2d(out_channels))
-        layers.append(nn.ReLU(inplace=True))
+        layers.append(nn.ReLU(inplace=False))
         layers.append(nn.MaxPool2d(kernel_size=2, stride=2))
         
         self.block = nn.Sequential(*layers)
@@ -62,7 +62,7 @@ class CerebroNetCNN(nn.Module):
         # Classifier: FC Layer -> Dropout -> Output Layer
         fc_hidden_dim = 128
         self.fc1 = nn.Linear(channels[3], fc_hidden_dim)
-        self.relu = nn.ReLU(inplace=True)
+        self.relu = nn.ReLU(inplace=False)
         self.dropout = nn.Dropout(p=dropout_rate) if dropout_rate > 0 else nn.Identity()
         self.fc2 = nn.Linear(fc_hidden_dim, num_classes)
         
@@ -136,7 +136,7 @@ def get_transfer_model(
         in_features = model.fc.in_features
         model.fc = nn.Sequential(
             nn.Linear(in_features, 128),
-            nn.ReLU(inplace=True),
+            nn.ReLU(inplace=False),
             nn.Dropout(p=0.4),
             nn.Linear(128, num_classes)
         )
@@ -154,9 +154,9 @@ def get_transfer_model(
         # Replace classifier
         in_features = model.classifier[1].in_features
         model.classifier = nn.Sequential(
-            nn.Dropout(p=0.4, inplace=True),
+            nn.Dropout(p=0.4, inplace=False),
             nn.Linear(in_features, 128),
-            nn.ReLU(inplace=True),
+            nn.ReLU(inplace=False),
             nn.Linear(128, num_classes)
         )
         for param in model.classifier.parameters():
@@ -173,7 +173,7 @@ def get_transfer_model(
         in_features = model.classifier.in_features
         model.classifier = nn.Sequential(
             nn.Linear(in_features, 128),
-            nn.ReLU(inplace=True),
+            nn.ReLU(inplace=False),
             nn.Dropout(p=0.4),
             nn.Linear(128, num_classes)
         )

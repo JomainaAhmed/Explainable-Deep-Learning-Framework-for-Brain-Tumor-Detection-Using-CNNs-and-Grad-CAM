@@ -218,8 +218,12 @@ def plot_feature_maps(model: nn.Module, input_tensor: torch.Tensor, save_path: s
                 # Custom CNN
                 fmap1 = model.block1(input_tensor)
                 fmap2 = model.block2(fmap1)
+            elif hasattr(model, "conv1") and hasattr(model, "bn1") and hasattr(model, "relu"):
+                # ResNet backbones
+                fmap1 = model.relu(model.bn1(model.conv1(input_tensor)))
+                fmap2 = fmap1
             elif hasattr(model, "features"):
-                # ResNet / DenseNet / EfficientNet
+                # DenseNet / EfficientNet
                 # Just extract from the very first convolutional features layer
                 if isinstance(model.features, nn.Sequential):
                     fmap1 = model.features[0](input_tensor)

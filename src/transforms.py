@@ -1,3 +1,5 @@
+import inspect
+import math
 import albumentations as A
 from albumentations.pytorch import ToTensorV2
 from typing import Tuple
@@ -5,6 +7,15 @@ from typing import Tuple
 # ImageNet normalization statistics
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+
+
+def _build_gauss_noise(var_limit: Tuple[float, float], p: float) -> A.BasicTransform:
+    """Constructs A.GaussNoise compatibly across Albumentations 1.x and 2.x."""
+    params = inspect.signature(A.GaussNoise.__init__).parameters
+    if "std_range" in params:
+        std_range = (math.sqrt(var_limit[0]) / 255.0, math.sqrt(var_limit[1]) / 255.0)
+        return A.GaussNoise(std_range=std_range, p=p)
+    return A.GaussNoise(var_limit=var_limit, p=p)
 
 def get_train_transforms(
     img_size: int = 224, 
@@ -26,9 +37,9 @@ def get_train_transforms(
             A.Resize(height=img_size, width=img_size),
             A.HorizontalFlip(p=0.5),
             A.VerticalFlip(p=0.5),
-            A.ShiftScaleRotate(shift_limit=0.1, scale_limit=0.1, rotate_limit=30, p=0.5),
+            A.Affine(scale=(0.9, 1.1), translate_percent=(-0.1, 0.1), rotate=(-30, 30), p=0.5),
             A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-            A.GaussNoise(var_limit=(10.0, 50.0), p=0.3),
+            _build_gauss_noise(var_limit=(10.0, 50.0), p=0.3),
             A.Normalize(mean=mean, std=std),
             ToTensorV2()
         ]
@@ -81,7 +92,7 @@ def get_experiment_transforms(
     elif aug_type == "brightness":
         base_ops.append(A.RandomBrightnessContrast(brightness_limit=0.3, contrast_limit=0.0, p=1.0))
     elif aug_type == "noise":
-        base_ops.append(A.GaussNoise(var_limit=(40.0, 50.0), p=1.0))
+        base_ops.append(_build_gauss_noise(var_limit=(40.0, 50.0), p=1.0))
         
     base_ops.extend([
         A.Normalize(mean=mean, std=std),

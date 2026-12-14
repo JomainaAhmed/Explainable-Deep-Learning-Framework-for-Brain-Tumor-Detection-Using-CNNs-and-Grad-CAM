@@ -52,13 +52,13 @@ def get_optimizer(model: nn.Module, opt_name: str, lr: float, weight_decay: floa
         raise ValueError(f"Unsupported optimizer: {opt_name}. Choose 'adam', 'adamw', or 'sgd'.")
 
 
-def get_scheduler(optimizer: optim.Optimizer, sched_name: str) -> Optional[Any]:
+def get_scheduler(optimizer: optim.Optimizer, sched_name: str, epochs: int = 10) -> Optional[Any]:
     """Instantiates learning rate scheduler."""
     sched_name = sched_name.lower()
     if sched_name == "plateau":
         return optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=2)
     elif sched_name == "cosine":
-        return optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=10, eta_min=1e-6)
+        return optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, int(epochs)), eta_min=1e-6)
     return None
 
 
@@ -103,15 +103,17 @@ class Trainer:
             config.train.lr, 
             config.train.weight_decay
         )
-        self.scheduler = get_scheduler(self.optimizer, config.train.scheduler)
+        self.scheduler = get_scheduler(self.optimizer, config.train.scheduler, epochs=config.train.epochs)
         
         # Early stopping
         self.early_stopping = EarlyStopping(patience=config.train.early_stopping_patience)
         
-        # Mixed Precision Scaler
-        # AMP is only active on CUDA devices
+        # Mixed Precision Scaler (AMP is only active on CUDA devices)
         self.use_amp = config.train.mixed_precision and self.device.type == "cuda"
-        self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
+        if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
+            self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        else:
+            self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
         
         # TensorBoard logging
         self.writer = SummaryWriter(log_dir=os.path.join(log_dir, model_tag))

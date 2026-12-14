@@ -19,6 +19,7 @@ class GradCAM:
         self.target_layer = target_layer
         self.feature_maps = None
         self.gradients = None
+        self.last_logits = None
         self.handlers = []
 
         # Register forward and backward hooks
@@ -77,6 +78,7 @@ class GradCAM:
         
         # Forward pass
         logits = self.model(input_tensor)
+        self.last_logits = logits.detach()
         
         if target_class is None:
             target_class = torch.argmax(logits, dim=1).item()
@@ -168,22 +170,22 @@ def get_last_conv_layer(model_name: str, model: nn.Module) -> nn.Module:
     """
     m_name = model_name.lower()
     if m_name in ["custom", "cerebronet", "cerebronetcnn"]:
-        # CerebroNetCNN: target layer is the convolutional layer inside Block 4
-        # self.block4 is a ConvBlock which contains a Sequential: Conv2d -> BatchNorm2d -> ReLU -> MaxPool2d
-        return model.block4.block[0]
+        # CerebroNetCNN: target the post-BN/post-ReLU activation inside Block 4
+        # (block[-2] is ReLU regardless of whether BatchNorm2d is enabled)
+        return model.block4.block[-2]
         
     elif m_name == "resnet50":
-        # ResNet50: target is the third conv layer of the last bottleneck in layer 4
-        return model.layer4[-1].conv3
+        # ResNet50: target is the final bottleneck block output in layer 4
+        return model.layer4[-1]
         
     elif m_name == "efficientnet_b0":
-        # EfficientNet-B0: target is the convolutional layer in the final features block (features[8])
-        # features[8] is a Conv2dNormActivation: Conv2d -> BatchNorm2d -> SiLU
-        return model.features[8][0]
+        # EfficientNet-B0: target is the final features block output (Conv2d -> BN -> SiLU)
+        if hasattr(model.features[8][2], "inplace"):
+            model.features[8][2].inplace = False
+        return model.features[8]
         
     elif m_name == "densenet121":
-        # DenseNet121: target is the final conv layer of the final dense block
-        # features.denseblock4 is a Sequential, denselayer16 is the last layer, which has conv2
+        # DenseNet121: target is the final dense block conv2 output
         return model.features.denseblock4.denselayer16.conv2
         
     else:

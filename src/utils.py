@@ -35,14 +35,20 @@ def setup_logging(log_dir: str = "logs", log_name: str = "cerebronet.log") -> No
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, log_name)
     
-    # Configure logging format
+    # Close and replace existing root handlers to avoid duplicate logs or stale file locks
+    root_logger = logging.getLogger()
+    for handler in list(root_logger.handlers):
+        root_logger.removeHandler(handler)
+        handler.close()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
         handlers=[
             logging.FileHandler(log_path, encoding='utf-8'),
             logging.StreamHandler()
-        ]
+        ],
+        force=True
     )
     logger.info("Logging initialized.")
 

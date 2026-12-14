@@ -70,6 +70,8 @@ def evaluate_model(
                 sample_idx += 1
                 
     metrics = calculate_metrics(all_labels, all_preds, all_probs, CLASSES)
+    metrics["y_true"] = all_labels
+    metrics["y_probs"] = all_probs
     
     # Save error analysis plots
     if len(misclassified) > 0 and output_dir:
