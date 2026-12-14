@@ -109,9 +109,8 @@ def generate_research_report(
         
         # 1. Dataset Overview
         f.write("## 1. Dataset Overview\n")
-        f.write("The CEREBRONET framework utilizes a 4-class T1-weighted contrast-enhanced Brain MRI dataset. ")
-        f.write("The classes consist of two intra-axial brain tumors (**glioma**, **pituitary**), ")
-        f.write("one extra-axial tumor (**meningioma**), and healthy brain scans (**no tumor**).\n\n")
+        f.write("The CEREBRONET framework evaluates a 4-class Brain MRI dataset ")
+        f.write("(`glioma`, `meningioma`, `pituitary`, and `no_tumor`).\n\n")
         
         f.write("### Splitting Strategy:\n")
         f.write("- **Train Set**: 70%\n")
@@ -166,7 +165,9 @@ def generate_research_report(
             f.write(f"- **Macro Precision**: {eval_metrics.get('precision', 0.0) * 100:.2f}%\n")
             f.write(f"- **Macro Recall**: {eval_metrics.get('recall', 0.0) * 100:.2f}%\n")
             f.write(f"- **Macro F1 Score**: {eval_metrics.get('f1', 0.0) * 100:.2f}%\n")
-            f.write(f"- **Macro ROC-AUC**: {eval_metrics.get('roc_auc', 0.0) * 100:.2f}%\n\n")
+            roc_auc = eval_metrics.get("roc_auc")
+            roc_auc_str = f"{roc_auc * 100:.2f}%" if roc_auc is not None else "N/A"
+            f.write(f"- **Macro ROC-AUC**: {roc_auc_str}\n\n")
 
             if per_class:
                 f.write("### Per-Class Metrics:\n")

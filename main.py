@@ -93,16 +93,22 @@ def main():
             for cls in CLASSES
         )
 
-        success = False
-        if not args.synthetic and has_local_raw:
-            logger.info(f"Found existing local dataset in {raw_dir}; skipping download and synthetic generation.")
-            success = True
-        elif not args.synthetic:
+        if args.synthetic:
+            synth_dir = getattr(config.data, "synthetic_raw_dir", "data/synthetic_raw")
+            logger.info(
+                f"Generating synthetic Brain MRI phantom slices in {synth_dir} (for pipeline verification only, not clinical data)..."
+            )
+            generate_synthetic_mri_dataset(synth_dir, num_samples_per_class=args.num_samples, img_size=config.data.img_size)
+            raw_dir = synth_dir
+        elif has_local_raw:
+            logger.info(f"Found existing local dataset in {raw_dir}; skipping download.")
+        else:
             success = download_real_dataset(raw_dir)
-            
-        if not success:
-            logger.info("Falling back to generating synthetic Brain MRI phantom slices (for pipeline verification only, not clinical data)...")
-            generate_synthetic_mri_dataset(raw_dir, num_samples_per_class=args.num_samples, img_size=config.data.img_size)
+            if not success:
+                raise SystemExit(
+                    "No real dataset found. Put images in data/raw/<class>/, "
+                    "set CEREBRONET_DATASET_URL, or pass --synthetic."
+                )
             
         # Split folder
         split_dataset(raw_dir, processed_dir, tuple(config.data.split_ratio))
@@ -214,7 +220,7 @@ def main():
         else:
             model = get_transfer_model(model_name, num_classes=config.model.num_classes, pretrained=False)
             
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
         model.load_state_dict(checkpoint["model_state_dict"])
         model.to(device)
         
@@ -227,7 +233,8 @@ def main():
         print(f"Macro F1 Score: {metrics['f1'] * 100:.2f}%")
         print(f"Macro Recall  : {metrics['recall'] * 100:.2f}%")
         print(f"Macro Precision: {metrics['precision'] * 100:.2f}%")
-        print(f"One-vs-Rest ROC-AUC: {metrics['roc_auc'] * 100:.2f}%")
+        roc_auc_str = f"{metrics['roc_auc'] * 100:.2f}%" if metrics['roc_auc'] is not None else "N/A"
+        print(f"One-vs-Rest ROC-AUC: {roc_auc_str}")
         print("==================================================")
         print("\nClassification Report:\n", metrics["raw_report"])
         
@@ -240,8 +247,8 @@ def main():
         plot_roc_curve(y_true, y_probs, CLASSES, os.path.join(plots_dir, f"{model_name}_roc_curve.png"))
         plot_precision_recall_curve(y_true, y_probs, CLASSES, os.path.join(plots_dir, f"{model_name}_pr_curve.png"))
         
-        # Compile a base research report
-        report_path = os.path.join(config.logging.report_dir, "research_report.md")
+        # Write per-model evaluation report without overwriting the main research report
+        report_path = os.path.join(config.logging.report_dir, f"eval_{model_name}.md")
         generate_research_report(
             output_path=report_path,
             dataset_stats={},
@@ -269,7 +276,7 @@ def main():
         else:
             model = get_transfer_model(model_name, num_classes=config.model.num_classes, pretrained=False)
             
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
         model.load_state_dict(checkpoint["model_state_dict"])
         model.to(device)
         model.eval()
@@ -330,7 +337,7 @@ def main():
         else:
             model = get_transfer_model(model_name, num_classes=config.model.num_classes, pretrained=False)
             
-        checkpoint = torch.load(checkpoint_path, map_location=device)
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
         model.load_state_dict(checkpoint["model_state_dict"])
         model.to(device)
         

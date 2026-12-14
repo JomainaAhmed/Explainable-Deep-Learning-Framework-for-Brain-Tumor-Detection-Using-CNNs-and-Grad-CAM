@@ -27,7 +27,7 @@ def get_train_transforms(
 
     Args:
         img_size: Dimension to resize images to (img_size x img_size).
-        use_aug: If True, include strong data augmentations (flips, rotates, brightness/contrast, noise).
+        use_aug: If True, include mild anatomically plausible data augmentations.
                  If False, only apply resize, normalize, and Tensor conversion.
         mean: Normalization channel means.
         std: Normalization channel standard deviations.
@@ -36,10 +36,9 @@ def get_train_transforms(
         transform_list = [
             A.Resize(height=img_size, width=img_size),
             A.HorizontalFlip(p=0.5),
-            A.VerticalFlip(p=0.5),
-            A.Affine(scale=(0.9, 1.1), translate_percent=(-0.1, 0.1), rotate=(-30, 30), p=0.5),
-            A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-            _build_gauss_noise(var_limit=(10.0, 50.0), p=0.3),
+            A.Affine(scale=(0.95, 1.05), translate_percent=(-0.05, 0.05), rotate=(-10, 10), p=0.5),
+            A.RandomBrightnessContrast(brightness_limit=0.15, contrast_limit=0.15, p=0.5),
+            _build_gauss_noise(var_limit=(5.0, 15.0), p=0.3),
             A.Normalize(mean=mean, std=std),
             ToTensorV2()
         ]

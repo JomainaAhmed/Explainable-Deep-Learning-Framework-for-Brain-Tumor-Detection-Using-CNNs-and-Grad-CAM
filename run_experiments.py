@@ -276,7 +276,7 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> Tup
     
     custom_ckpt = _resolve_checkpoint(config.logging.checkpoint_dir, "custom")
     if custom_ckpt:
-        chk = torch.load(custom_ckpt, map_location=device)
+        chk = torch.load(custom_ckpt, map_location=device, weights_only=True)
         custom_model.load_state_dict(chk["model_state_dict"])
         custom_model.to(device)
         custom_metrics, _ = evaluate_model(custom_model, test_loader, device, output_dir=None)
@@ -315,7 +315,7 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> Tup
         
         best_ckpt = _resolve_checkpoint(args.temp_checkpoints, m_name)
         if best_ckpt:
-            chk = torch.load(best_ckpt, map_location=device)
+            chk = torch.load(best_ckpt, map_location=device, weights_only=True)
             model.load_state_dict(chk["model_state_dict"])
         model.to(device)
         tf_metrics, _ = evaluate_model(model, test_loader, device, output_dir=None)

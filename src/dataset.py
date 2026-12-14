@@ -150,12 +150,13 @@ def generate_synthetic_mri_slice(cls: str, img_size: int = 224) -> np.ndarray:
     # Apply some blurring to ventricles for transition
     img = cv2.GaussianBlur(img, (5, 5), 0)
     
-    # 6. Add Tumor mass depending on class
+    # 6. Add Tumor mass depending on class (with randomized position/size jitter)
     if cls == "glioma":
         # Gliomas are infiltrative, located within the cerebral hemispheres, with blurred edges (edema)
-        # Position: Left upper cerebrum
-        tx, ty = center - int(img_size * 0.18), center - int(img_size * 0.15)
-        r = int(img_size * 0.09)
+        side = random.choice([-1, 1])
+        tx = center + side * random.randint(int(img_size * 0.12), int(img_size * 0.20))
+        ty = center + random.randint(-int(img_size * 0.18), int(img_size * 0.10))
+        r = random.randint(int(img_size * 0.07), int(img_size * 0.11))
         # Edema (surrounding halo, low brightness spike)
         cv2.circle(img, (tx, ty), r + int(img_size * 0.04), 105, -1)
         # Core tumor (irregular/rough)
@@ -166,21 +167,23 @@ def generate_synthetic_mri_slice(cls: str, img_size: int = 224) -> np.ndarray:
         
     elif cls == "meningioma":
         # Meningiomas are extra-axial, well-defined, bright, and sit near the skull boundary
-        # Position: Right outer boundary
-        tx, ty = center + int(brain_radius_x * 0.8), center - int(brain_radius_y * 0.4)
-        r = int(img_size * 0.07)
+        theta = random.uniform(-2.6, -0.2)
+        tx = center + int(brain_radius_x * 0.78 * np.cos(theta))
+        ty = center + int(brain_radius_y * 0.78 * np.sin(theta))
+        r = random.randint(int(img_size * 0.06), int(img_size * 0.08))
         # Sharp edge tumor
         cv2.circle(img, (tx, ty), r, 220, -1)
         # Bright hyperintense center
         cv2.circle(img, (tx, ty), int(r * 0.6), 245, -1)
         # Dural tail simulation (thin line along the edge)
-        cv2.ellipse(img, (center, center), (brain_radius_x, brain_radius_y), 0, -60, -30, 180, 2)
+        deg = float(np.degrees(theta))
+        cv2.ellipse(img, (center, center), (brain_radius_x, brain_radius_y), 0, deg - 15, deg + 15, 180, 2)
         
     elif cls == "pituitary":
-        # Pituitary tumors sit in the cellar region, bottom center of the brain
-        # Position: Base/Bottom center
-        tx, ty = center, center + int(brain_radius_y * 0.65)
-        r = int(img_size * 0.065)
+        # Pituitary tumors sit in the sellar region, bottom center of the brain
+        tx = center + random.randint(-int(img_size * 0.04), int(img_size * 0.04))
+        ty = center + int(brain_radius_y * random.uniform(0.58, 0.70))
+        r = random.randint(int(img_size * 0.055), int(img_size * 0.075))
         # Well-demarcated round mass
         cv2.circle(img, (tx, ty), r, 200, -1)
         cv2.circle(img, (tx, ty), int(r * 0.5), 235, -1)
@@ -199,13 +202,15 @@ def generate_synthetic_mri_slice(cls: str, img_size: int = 224) -> np.ndarray:
     return mri_rgb
 
 
-def generate_synthetic_mri_dataset(dest_dir: str, num_samples_per_class: int = 100, img_size: int = 224) -> None:
+def generate_synthetic_mri_dataset(dest_dir: str = "data/synthetic_raw", num_samples_per_class: int = 100, img_size: int = 224) -> None:
     """Generates a complete synthetic dataset structured into class folders."""
+    if os.path.isdir(dest_dir) and any(
+        f.lower().endswith((".png", ".jpg", ".jpeg"))
+        for _, _, fs in os.walk(dest_dir) for f in fs
+    ):
+        raise RuntimeError(f"'{dest_dir}' already contains images; refusing to delete.")
+
     logger.info(f"Generating synthetic MRI dataset in {dest_dir} ({num_samples_per_class} per class)...")
-    
-    # Reset/Create directory
-    if os.path.exists(dest_dir):
-        shutil.rmtree(dest_dir)
     
     for cls in CLASSES:
         cls_dir = os.path.join(dest_dir, cls)
@@ -304,41 +309,11 @@ def generate_dataset_statistics(processed_dir: str, output_report_path: str) -> 
         
     df = pd.DataFrame(records)
     
-    # Calculate pixel mean and standard deviation evenly across all classes in train split
-    train_dir = os.path.join(processed_dir, "train")
-    pixels = []
-    per_class_limit = 25
-
-    for cls in CLASSES:
-        cls_dir = os.path.join(train_dir, cls)
-        if not os.path.isdir(cls_dir):
-            continue
-        sampled = 0
-        for f in sorted(os.listdir(cls_dir)):
-            if f.lower().endswith((".png", ".jpg", ".jpeg")):
-                img_path = os.path.join(cls_dir, f)
-                img = cv2.imread(img_path, cv2.IMREAD_GRAYSCALE)
-                if img is not None:
-                    pixels.append(img.flatten())
-                    sampled += 1
-                if sampled >= per_class_limit:
-                    break
-            
-    if pixels:
-        all_pixels = np.concatenate(pixels)
-        mean_val = all_pixels.mean() / 255.0
-        std_val = all_pixels.std() / 255.0
-    else:
-        mean_val, std_val = 0.5, 0.5
-        
-    stats["pixel_mean"] = float(mean_val)
-    stats["pixel_std"] = float(std_val)
-    
     # Create Markdown report
     os.makedirs(os.path.dirname(output_report_path), exist_ok=True)
     with open(output_report_path, "w", encoding="utf-8") as f:
         f.write("# CEREBRONET Dataset Statistics Report\n\n")
-        f.write("This report summarizes the distribution and statistics of the brain tumor MRI scans.\n\n")
+        f.write("This report summarizes the distribution of the brain tumor MRI dataset splits.\n\n")
         
         f.write("## Class Distribution Table\n\n")
         pivot_df = df.pivot(index="Class", columns="Split", values="Count")
@@ -350,9 +325,7 @@ def generate_dataset_statistics(processed_dir: str, output_report_path: str) -> 
         f.write(f"- **Total Training Images**: {pivot_df['train'].sum()}\n")
         f.write(f"- **Total Validation Images**: {pivot_df['val'].sum()}\n")
         f.write(f"- **Total Test Images**: {pivot_df['test'].sum()}\n")
-        f.write(f"- **Total Images**: {pivot_df['Total'].sum()}\n")
-        f.write(f"- **Calculated Image Mean (0-1 range)**: {mean_val:.4f}\n")
-        f.write(f"- **Calculated Image Std (0-1 range)**: {std_val:.4f}\n\n")
+        f.write(f"- **Total Images**: {pivot_df['Total'].sum()}\n\n")
         
         f.write("### Splits Allocation percentages:\n")
         total_count = pivot_df["Total"].sum()

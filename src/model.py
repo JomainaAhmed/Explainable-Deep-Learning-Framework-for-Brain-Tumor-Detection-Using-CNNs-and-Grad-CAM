@@ -25,9 +25,9 @@ class ConvBlock(nn.Module):
 
 class CerebroNetCNN(nn.Module):
     """Custom 4-block CNN architecture designed from scratch for brain tumor MRI classification.
-    
+
     Features modular channel growth, optional batch normalization, global average pooling,
-    and dropout regularization for clinical explainability.
+    and dropout regularization.
     """
     def __init__(
         self, 
@@ -68,6 +68,7 @@ class CerebroNetCNN(nn.Module):
         
         # Initialize Weights
         self._initialize_weights()
+        nn.init.normal_(self.fc2.weight, std=0.01)
 
     def _initialize_weights(self):
         """Perform Kaiming (He) normal initialization on linear and conv layers."""
@@ -80,8 +81,8 @@ class CerebroNetCNN(nn.Module):
                 nn.init.constant_(m.weight, 1)
                 nn.init.constant_(m.bias, 0)
             elif isinstance(m, nn.Linear):
-                nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
-                nn.init.constant_(m.bias, 0)
+                nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                nn.init.zeros_(m.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Extract features

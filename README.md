@@ -2,6 +2,9 @@
 
 CerebroNet is an experimental, modular PyTorch framework for 4-class brain MRI slice classification and Grad-CAM visualization. It includes a custom 4-block Convolutional Neural Network (`CerebroNetCNN`), wrappers for transfer learning backbones (`ResNet50`, `EfficientNet-B0`, `DenseNet121`), a hook-based Grad-CAM implementation, and experiment-runner scripts.
 
+> **Disclaimer (Not for Clinical Diagnosis)**
+> This software is provided strictly for educational and research prototyping purposes. It is **not** a medical device, has not been clinically validated, and must **not** be used for diagnosis, screening, or treatment decisions.
+
 > **Repository Status & Scope Note**
 > - **Synthetic & smoke-test baseline**: The saved reports, logs, and plots currently under `reports/`, `logs/`, and `outputs/` were generated using the **synthetic MRI phantom fallback** (200 generated images per class; 800 total; 120 test images) and short CPU runs (3 epochs for the custom model; 1-epoch `--quick_run` smoke tests for tuning, ablation, augmentation, and transfer comparison). They are pipeline verification artifacts only and **not** clinical or real-MRI benchmarks.
 > - **Local runtime folders**: `data/` and `checkpoints/` are ignored in `.gitignore` and generated locally when running `main.py --prepare` and `--train`.
@@ -24,7 +27,8 @@ CerebroNet is an experimental, modular PyTorch framework for 4-class brain MRI s
 ## Repository Structure
 
 ```
-CerebroNet/
+Explainable-Deep-Learning-Framework-for-Brain-Tumor-Detection-Using-CNNs-and-Grad-CAM/
+├── .github/workflows/ci.yml       # GitHub Actions CI (pytest on Python 3.10 & 3.12)
 ├── configs/
 │   ├── base_config.yaml           # Primary training/model settings
 │   └── tuning_config.yaml         # Config for HP tuning, augmentations, and ablations
@@ -53,6 +57,7 @@ CerebroNet/
 │   ├── metrics.py                 # Scikit-learn metrics calculation
 │   └── utils.py                   # Reproducibility seed, logging, and report builder
 ├── tests/                         # Unit tests
+├── LICENSE                        # MIT License
 ├── requirements.txt               # Python dependencies
 ├── main.py                        # CLI for prepare, train, evaluate, gradcam, and features
 └── run_experiments.py             # CLI for HPO, ablations, augmentations, and transfer runs
@@ -64,7 +69,7 @@ CerebroNet/
 
 1. **Navigate to the Repository**:
    ```bash
-   cd CerebroNet
+   cd Explainable-Deep-Learning-Framework-for-Brain-Tumor-Detection-Using-CNNs-and-Grad-CAM
    ```
 
 2. **Set up Virtual Environment**:
@@ -84,11 +89,17 @@ CerebroNet/
 ## Usage Guide
 
 ### 1. Data Preparation
-Prepare the dataset splits and write the statistics report. Pass `--synthetic` to generate synthetic phantom images for pipeline verification:
-```bash
-python main.py --prepare --synthetic --num_samples 200
-```
-*Run without `--synthetic` to attempt downloading a real Brain MRI dataset (falling back to synthetic phantoms only if download fails).*
+Prepare the dataset splits and write `reports/dataset_statistics.md`.
+
+- **Real dataset (recommended)**: Place a 4-class Brain MRI dataset under `data/raw/{glioma,meningioma,pituitary,no_tumor}/` (Kaggle's `notumor` folder name is automatically mapped to `no_tumor`), **or** set `CEREBRONET_DATASET_URL` to a `.zip` archive containing those 4 class folders, then run:
+  ```bash
+  python main.py --prepare
+  ```
+- **Synthetic pipeline test**: Pass `--synthetic` explicitly to generate geometric phantom images into `data/synthetic_raw/` (isolated from `data/raw/`) and split into `data/processed/`:
+  ```bash
+  python main.py --prepare --synthetic --num_samples 200
+  ```
+*Note: Without `--synthetic`, `main.py --prepare` will exit with an error instead of silently falling back to synthetic images if no dataset is found.*
 
 ### 2. Model Training
 Train `CerebroNetCNN` with settings from `configs/base_config.yaml`:
@@ -97,7 +108,7 @@ python main.py --train --model custom --epochs 15
 ```
 
 ### 3. Evaluation & Visual Metrics
-Evaluate the saved model checkpoint on the test split, saving Confusion Matrix, ROC curves, PR curves, and an error-analysis collage:
+Evaluate the saved model checkpoint on the test split, saving Confusion Matrix, ROC curves, PR curves, an error-analysis collage, and a per-model Markdown summary at `reports/eval_{model}.md`:
 ```bash
 python main.py --evaluate --model custom
 ```
@@ -126,8 +137,8 @@ For full multi-epoch experiments, omit `--quick_run` and pass an appropriate `--
 ---
 
 ## Explainability: How Grad-CAM Works
-CerebroNet registers PyTorch hooks directly on the target convolutional layer:
-1. **Forward Hook**: Captures the feature map activation tensor $A$ of the target convolutional layer (e.g., Block 4's `Conv2d` layer).
+CerebroNet registers PyTorch hooks directly on the target block/layer:
+1. **Forward Hook**: Captures the feature map activation tensor $A$ of the target block (for `CerebroNetCNN`, `model.block4`'s `14×14` post-`ReLU`/`MaxPool2d` output).
 2. **Backward Hook**: Captures the backpropagated gradient tensor $G = \frac{\partial Y^c}{\partial A}$ for target class $c$.
 3. **Channel Weights**: Global-average-pools gradients across spatial dimensions to compute weights $\alpha_c^k$.
 4. **Weighted ReLU Map**: Computes a weighted sum of feature maps followed by $\text{ReLU}$:

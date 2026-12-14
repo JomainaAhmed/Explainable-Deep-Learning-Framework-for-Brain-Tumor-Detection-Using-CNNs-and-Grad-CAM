@@ -35,9 +35,6 @@ class EarlyStopping:
             self.counter = 0
         return self.early_stop
 
-    def praise_limit(self) -> int:
-        return self.patience
-
 
 def get_optimizer(model: nn.Module, opt_name: str, lr: float, weight_decay: float) -> optim.Optimizer:
     """Instantiates the specified optimizer."""
@@ -271,7 +268,7 @@ class Trainer:
             raise FileNotFoundError(f"Checkpoint not found at {checkpoint_path}")
             
         logger.info(f"Resuming training from checkpoint: {checkpoint_path}")
-        checkpoint = torch.load(checkpoint_path, map_location=self.device)
+        checkpoint = torch.load(checkpoint_path, map_location=self.device, weights_only=True)
         
         self.model.load_state_dict(checkpoint["model_state_dict"])
         self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])

@@ -18,3 +18,9 @@ __pycache__/
 # Dataset
 data/
 dataset/
+
+# Generated runtime artifacts (keep curated figures in assets/ instead)
+logs/
+runs/
+outputs/
+checkpoints/

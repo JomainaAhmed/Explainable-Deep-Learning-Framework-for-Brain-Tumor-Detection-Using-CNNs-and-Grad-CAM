@@ -27,7 +27,7 @@ def load_inference_model(
     else:
         model = get_transfer_model(model_name, num_classes=len(CLASSES), pretrained=False)
         
-    checkpoint = torch.load(checkpoint_path, map_location=device)
+    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["model_state_dict"])
     model = model.to(device)
     model.eval()
@@ -99,11 +99,10 @@ def run_inference_with_gradcam(
     pred_class, confidence, rgb_img = run_single_inference(model, model_name, image_path, device, img_size)
     pred_idx = CLASSES.index(pred_class)
     
-    # 2. Setup input tensor again for gradient tracking
+    # 2. Setup input tensor again for Grad-CAM forward/backward pass
     transforms = get_val_test_transforms(img_size=img_size)
     augmented = transforms(image=rgb_img)
     input_tensor = augmented["image"].unsqueeze(0).to(device)
-    input_tensor.requires_grad = True
     
     # 3. Apply Grad-CAM
     target_layer = get_last_conv_layer(model_name, model)

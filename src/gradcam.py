@@ -170,9 +170,8 @@ def get_last_conv_layer(model_name: str, model: nn.Module) -> nn.Module:
     """
     m_name = model_name.lower()
     if m_name in ["custom", "cerebronet", "cerebronetcnn"]:
-        # CerebroNetCNN: target the post-BN/post-ReLU activation inside Block 4
-        # (block[-2] is ReLU regardless of whether BatchNorm2d is enabled)
-        return model.block4.block[-2]
+        # CerebroNetCNN: target block4 output (14x14 after MaxPool2d) following ReLU(inplace=False)
+        return model.block4
         
     elif m_name == "resnet50":
         # ResNet50: target is the final bottleneck block output in layer 4
