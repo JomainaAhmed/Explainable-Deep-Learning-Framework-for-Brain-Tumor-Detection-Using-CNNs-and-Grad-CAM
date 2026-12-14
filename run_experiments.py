@@ -1,6 +1,7 @@
 import os
 import argparse
 import logging
+from typing import Optional, Tuple
 import torch
 import numpy as np
 import pandas as pd
@@ -10,7 +11,7 @@ from src.config import load_config, ConfigNode
 from src.utils import set_seed, setup_logging, generate_research_report, dataframe_to_markdown
 from src.dataset import BrainMRIDataset, CLASSES
 from src.transforms import get_train_transforms, get_val_test_transforms, get_experiment_transforms
-from src.model import CerebroNetCNN, OncoNetCNN, get_transfer_model, count_parameters, count_trainable_parameters
+from src.model import CerebroNetCNN, get_transfer_model, count_parameters, count_trainable_parameters
 from src.train import Trainer
 from src.evaluate import evaluate_model
 from src.visualization import (
@@ -221,7 +222,16 @@ def run_data_augmentation_experiment(config, args, processed_dir) -> list:
     return results
 
 
-def run_transfer_learning_comparison(config, args, processed_dir, device) -> dict:
+def _resolve_checkpoint(checkpoint_dir: str, model_tag: str) -> Optional[str]:
+    """Returns the best or latest checkpoint path for a model tag, or None."""
+    for suffix in ("best", "latest"):
+        path = os.path.join(checkpoint_dir, f"{model_tag}_{suffix}.pth")
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def run_transfer_learning_comparison(config, args, processed_dir, device) -> Tuple[dict, Optional[dict]]:
     """Trains ResNet50, EfficientNet-B0, DenseNet121, and compares parameters/accuracies."""
     logger.info("=== Starting Transfer Learning Comparison ===")
     
@@ -234,12 +244,15 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> dic
     val_trans = get_val_test_transforms(img_size=config.data.img_size)
     
     train_ds = BrainMRIDataset(os.path.join(processed_dir, "train"), transform=train_trans)
+    val_ds = BrainMRIDataset(os.path.join(processed_dir, "val"), transform=val_trans)
     test_ds = BrainMRIDataset(os.path.join(processed_dir, "test"), transform=val_trans)
     
     train_loader = DataLoader(train_ds, batch_size=config.train.batch_size, shuffle=True, num_workers=0)
+    val_loader = DataLoader(val_ds, batch_size=config.train.batch_size, shuffle=False, num_workers=0)
     test_loader = DataLoader(test_ds, batch_size=config.train.batch_size, shuffle=False, num_workers=0)
     
     results = {}
+    custom_metrics = None
     
     # 1. Custom model baseline evaluation first
     logger.info("Loading baseline custom CerebroNetCNN for comparison...")
@@ -250,24 +263,23 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> dic
         use_batch_norm=config.model.use_batch_norm
     )
     
-    custom_best_path = os.path.join(config.logging.checkpoint_dir, "custom_best.pth")
-    if os.path.exists(custom_best_path):
-        chk = torch.load(custom_best_path, map_location=device)
+    custom_ckpt = _resolve_checkpoint(config.logging.checkpoint_dir, "custom")
+    if custom_ckpt:
+        chk = torch.load(custom_ckpt, map_location=device)
         custom_model.load_state_dict(chk["model_state_dict"])
-        metrics, _ = evaluate_model(custom_model, test_loader, device, output_dir=None)
+        custom_model.to(device)
+        custom_metrics, _ = evaluate_model(custom_model, test_loader, device, output_dir=None)
         results["CerebroNetCNN (Custom)"] = {
-            "test_accuracy": metrics["accuracy"],
-            "test_f1": metrics["f1"],
+            "test_accuracy": custom_metrics["accuracy"],
+            "test_f1": custom_metrics["f1"],
             "total_params": count_parameters(custom_model),
             "trainable_params": count_trainable_parameters(custom_model)
         }
     else:
-        results["CerebroNetCNN (Custom)"] = {
-            "test_accuracy": 0.85, # representative fallback metrics
-            "test_f1": 0.84,
-            "total_params": count_parameters(custom_model),
-            "trainable_params": count_trainable_parameters(custom_model)
-        }
+        logger.warning(
+            "No trained CerebroNetCNN checkpoint found under %s; omitting custom baseline from transfer comparison.",
+            config.logging.checkpoint_dir
+        )
 
     # 2. Train and evaluate pretrained models
     for m_name in models_to_train:
@@ -282,23 +294,28 @@ def run_transfer_learning_comparison(config, args, processed_dir, device) -> dic
         trainer = Trainer(
             model=model,
             train_loader=train_loader,
-            val_loader=test_loader, # Validate directly on test to record comparison metrics
+            val_loader=val_loader,
             config=tf_config,
             checkpoint_dir=args.temp_checkpoints,
             log_dir="runs/transfer",
             model_tag=m_name
         )
-        history = trainer.fit()
+        trainer.fit()
         
-        best_epoch = np.argmin(history["val_loss"])
+        best_ckpt = _resolve_checkpoint(args.temp_checkpoints, m_name)
+        if best_ckpt:
+            chk = torch.load(best_ckpt, map_location=device)
+            model.load_state_dict(chk["model_state_dict"])
+        model.to(device)
+        tf_metrics, _ = evaluate_model(model, test_loader, device, output_dir=None)
         results[m_name] = {
-            "test_accuracy": float(history["val_acc"][best_epoch]),
-            "test_f1": float(history["val_f1"][best_epoch]),
+            "test_accuracy": tf_metrics["accuracy"],
+            "test_f1": tf_metrics["f1"],
             "total_params": count_parameters(model),
             "trainable_params": count_trainable_parameters(model)
         }
         
-    return results
+    return results, custom_metrics
 
 
 def main():
@@ -341,7 +358,7 @@ def main():
     aug_results = run_data_augmentation_experiment(config, args, processed_dir)
     
     # 4. Transfer Learning Comparison
-    transfer_results = run_transfer_learning_comparison(config, args, processed_dir, device)
+    transfer_results, eval_metrics = run_transfer_learning_comparison(config, args, processed_dir, device)
     
     # Write Augmentation experiment report to output
     aug_df = pd.DataFrame(aug_results).sort_values(by="val_f1", ascending=False)
@@ -350,29 +367,42 @@ def main():
     with open(aug_report_path, "w", encoding="utf-8") as f:
         f.write("# CEREBRONET Data Augmentation Impact Analysis\n\n")
         f.write("This study evaluates the direct contribution of individual image augmentation transforms ")
-        f.write("on classification performance of the custom CerebroNetCNN architecture.\n\n")
+        f.write("on validation performance of the custom CerebroNetCNN architecture.\n\n")
+        f.write(f"- **Run Configuration**: `epochs={args.epochs}`, `quick_run={args.quick_run}`, `device={device.type}`\n\n")
         f.write("### Experiment Results Table:\n\n")
         f.write(dataframe_to_markdown(aug_df, index=False))
         f.write("\n\n")
-        f.write("### Key Observations:\n")
-        f.write("- **Rotations and Flips**: Help the network learn orientation invariance since tumor location shape orientation differs.\n")
-        f.write("- **Gaussian Noise**: Acts as a strong pixel regularization technique, forcing the network to learn structural contours instead of high-frequency noise textures.\n")
-        f.write("- **Contrast/Brightness**: Mimics variability in MRI scanner calibration and acquisition settings, enhancing generalization.\n")
+        f.write("### Measured Summary:\n")
+        best_row = aug_df.iloc[0]
+        f.write(
+            f"- **Top measured variant**: `{best_row['augmentation']}` "
+            f"(val_accuracy={best_row['val_accuracy'] * 100:.2f}%, "
+            f"val_f1={best_row['val_f1'] * 100:.2f}%, "
+            f"val_loss={best_row['val_loss']:.4f}).\n"
+        )
+        baseline_rows = aug_df[aug_df["augmentation"] == "none"]
+        if not baseline_rows.empty:
+            base_row = baseline_rows.iloc[0]
+            f.write(
+                f"- **No-augmentation baseline (`none`)**: "
+                f"val_accuracy={base_row['val_accuracy'] * 100:.2f}%, "
+                f"val_f1={base_row['val_f1'] * 100:.2f}%, "
+                f"val_loss={base_row['val_loss']:.4f}.\n"
+            )
+        if args.quick_run or args.epochs <= 2:
+            f.write(
+                "- **Caveat**: This run used a short smoke-test configuration "
+                "(`--quick_run` and/or <=2 epochs); skipped transforms were not measured and "
+                "validation metrics do not reflect converged training.\n"
+            )
         
     logger.info(f"Data augmentation study report saved to {aug_report_path}")
     
     # Compile final research report
     report_path = os.path.join(config.logging.report_dir, "research_report.md")
-    # Base dummy evaluation metrics for main model if not trained yet
-    eval_metrics = {
-        "accuracy": 0.88, "precision": 0.88, "recall": 0.87, "f1": 0.87, "roc_auc": 0.94,
-        "per_class": {
-            "glioma": {"precision": 0.89, "recall": 0.85, "f1": 0.87, "support": 30},
-            "meningioma": {"precision": 0.84, "recall": 0.86, "f1": 0.85, "support": 30},
-            "pituitary": {"precision": 0.93, "recall": 0.93, "f1": 0.93, "support": 30},
-            "no_tumor": {"precision": 0.86, "recall": 0.86, "f1": 0.86, "support": 30}
-        }
-    }
+    if eval_metrics is None:
+        logger.warning("No evaluated custom checkpoint metrics available; passing empty eval_metrics to research report.")
+        eval_metrics = {}
     
     generate_research_report(
         output_path=report_path,

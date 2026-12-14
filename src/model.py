@@ -102,10 +102,6 @@ class CerebroNetCNN(nn.Module):
         return x
 
 
-# Alias for backward compatibility with previous scripts/logs
-OncoNetCNN = CerebroNetCNN
-
-
 def get_transfer_model(
     model_name: str, 
     num_classes: int = 4, 

@@ -1,6 +1,8 @@
 # CEREBRONET Dataset Statistics Report
 
-This report summarizes the distribution and statistics of the brain tumor MRI scans.
+This report summarizes the distribution and statistics of the **synthetic phantom** MRI dataset generated during Stage 1 (`logs/onconet.log`, 200 generated images per class).
+
+> **Note:** These counts reflect synthetic geometric phantom images used for pipeline testing, not real patient MRI scans. With 120 total test images (30 per class), each test sample represents ~0.83% of overall accuracy.
 
 ## Class Distribution Table
 

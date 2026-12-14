@@ -16,7 +16,7 @@ from src.dataset import (
     generate_dataset_statistics
 )
 from src.transforms import get_train_transforms, get_val_test_transforms
-from src.model import CerebroNetCNN, OncoNetCNN, get_transfer_model, get_model_summary_string
+from src.model import CerebroNetCNN, get_transfer_model, get_model_summary_string
 from src.train import Trainer
 from src.evaluate import evaluate_model
 from src.gradcam import GradCAM, overlay_heatmap, get_last_conv_layer
@@ -89,7 +89,7 @@ def main():
             success = download_real_dataset(raw_dir)
             
         if not success:
-            logger.info("Falling back to generating realistic synthetic Brain MRI slices...")
+            logger.info("Falling back to generating synthetic Brain MRI phantom slices (for pipeline verification only, not clinical data)...")
             generate_synthetic_mri_dataset(raw_dir, num_samples_per_class=args.num_samples, img_size=config.data.img_size)
             
         # Split folder

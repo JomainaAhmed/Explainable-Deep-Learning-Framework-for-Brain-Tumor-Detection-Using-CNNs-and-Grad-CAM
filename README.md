@@ -1,64 +1,69 @@
 # CEREBRONET: Explainable Deep Learning Framework for Brain Tumor Detection
 
-CerebroNet is a complete, modular, and publication-ready deep learning framework designed to detect brain tumors from MRI scans with clinical explainability. It implements a custom Convolutional Neural Network (CNN) from scratch in PyTorch, compares performance with modern transfer learning backbones (ResNet, EfficientNet, DenseNet), and integrates a from-scratch Grad-CAM explainability module to visualize model focus areas.
+CerebroNet is an experimental, modular PyTorch framework for 4-class brain MRI slice classification and Grad-CAM visualization. It includes a custom 4-block Convolutional Neural Network (`CerebroNetCNN`), wrappers for transfer learning backbones (`ResNet50`, `EfficientNet-B0`, `DenseNet121`), a hook-based Grad-CAM implementation, and experiment-runner scripts.
+
+> **Repository Status & Scope Note**
+> - **Synthetic & smoke-test baseline**: The saved reports, logs, and plots currently under `reports/`, `logs/`, and `outputs/` were generated using the **synthetic MRI phantom fallback** (200 generated images per class; 800 total; 120 test images) and short CPU runs (3 epochs for the custom model; 1-epoch `--quick_run` smoke tests for tuning, ablation, augmentation, and transfer comparison). They are pipeline verification artifacts only and **not** clinical or real-MRI benchmarks.
+> - **Local runtime folders**: `data/` and `checkpoints/` are ignored in `.gitignore` and generated locally when running `main.py --prepare` and `--train`.
 
 ---
 
-## 🌟 Key Features
+## Key Features
 - **Custom Neural Architecture**: A modular 4-block CNN (`CerebroNetCNN`) built in PyTorch, featuring configurable channels, batch normalization, and dropout.
-- **Deep Explainability**: Custom-built **Grad-CAM** implementation (no third-party Grad-CAM libraries) that intercepts forward feature maps and backward gradient pathways to map model attention to anatomical coordinates.
-- **Transfer Learning Suite**: Integration and comparison wrappers for pre-trained `ResNet50`, `EfficientNet-B0`, and `DenseNet121` backbones.
+- **Grad-CAM Explainability**: Hook-based Grad-CAM implementation (without third-party Grad-CAM libraries) that captures forward feature maps and backward gradients from the target convolutional layer to generate heatmap overlays.
+- **Transfer Learning Suite**: Comparison pipeline for `ResNet50`, `EfficientNet-B0`, and `DenseNet121` backbones.
 - **Automated Experiment Runners**:
-  - **Hyperparameter Grid Search**: Sweeping learning rates, batch sizes, and optimization algorithms.
-  - **Ablation Studies**: Evaluation of validation performance when Batch Normalization, Dropout, or Data Augmentation are removed.
-  - **Augmentation Impact Analysis**: Isolated evaluation of rotation, flips, contrast, and noise regularizers.
-- **Unified Medical Dataset Support**: Supports automated download of public Brain MRI datasets alongside an advanced **Synthetic MRI Generator** fallback to ensure local reproducibility on any system (CPU/GPU).
-- **Publication-Quality Reports**: Compiles ROC-AUC curves, Precision-Recall curves, confusion matrices, filters, feature maps, and detailed Markdown research logs.
+  - **Hyperparameter Grid Search**: Sweeping learning rates, batch sizes, and optimizers.
+  - **Ablation Studies**: Evaluating validation performance when Batch Normalization, Dropout, or Data Augmentation are removed.
+  - **Augmentation Impact Analysis**: Evaluating individual transforms (rotations, flips, contrast, brightness, and Gaussian noise).
+- **Synthetic Fallback for Pipeline Testing**: Supports downloading a dataset when available, with a synthetic phantom image generator fallback (2D geometric brain-like shapes) for offline pipeline smoke-testing.
+- **Automated Reporting**: Generates ROC curves, Precision-Recall curves, confusion matrices, filter/activation plots, and Markdown experiment summaries.
 
 ---
 
-## 📂 Repository Structure
+## Repository Structure
 
 ```
 CerebroNet/
 ├── configs/
 │   ├── base_config.yaml           # Primary training/model settings
 │   └── tuning_config.yaml         # Config for HP tuning, augmentations, and ablations
-├── data/
-│   ├── raw/                       # Raw downloads / synthetic images
-│   └── processed/                 # Train / Val / Test (70/15/15) split images
-├── checkpoints/                   # Trained model weights (.pth)
+├── logs/                          # Execution and experiment logs from prior runs
+├── notebooks/
+│   └── demo_inference.ipynb       # Single-scan inference and Grad-CAM notebook
 ├── outputs/
-│   ├── plots/                     # Precision-Recall, ROC, learning curves, error grids
-│   ├── gradcam/                   # Grad-CAM transparent heatmap overlays
+│   ├── plots/                     # PR, ROC, learning curves, confusion matrix, error grids
+│   ├── gradcam/                   # Grad-CAM heatmap overlays
 │   └── features/                  # Conv filters and activation maps
 ├── reports/
-│   ├── dataset_statistics.md      # Auto-generated dataset distribution reports
-│   └── research_report.md         # Full research summary including experiment results
+│   ├── dataset_statistics.md      # Dataset split and pixel statistics report
+│   ├── augmentation_experiment_report.md
+│   └── research_report.md         # Experiment summary report
+├── runs/                          # TensorBoard logs from ablation and augmentation runs
 ├── src/
-│   ├── config.py                  # YAML Configuration parser
-│   ├── dataset.py                 # PyTorch Dataset & Synthetic generator
+│   ├── config.py                  # YAML configuration parser
+│   ├── dataset.py                 # PyTorch Dataset & synthetic phantom generator
 │   ├── transforms.py              # Albumentations transforms setup
-│   ├── model.py                   # CerebroNetCNN and transfer model architectures
-│   ├── train.py                   # Custom mixed-precision PyTorch trainer
+│   ├── model.py                   # CerebroNetCNN and transfer learning architectures
+│   ├── train.py                   # PyTorch trainer
 │   ├── evaluate.py                # Test set evaluator & error analysis
-│   ├── inference.py               # Single scan inference & Grad-CAM visualizer CLI
-│   ├── gradcam.py                 # Core hook-based Grad-CAM class
-│   ├── visualization.py           # Publication-quality plotting utilities
-│   ├── metrics.py                 # Performance metrics calculation (Scikit-learn)
-│   └── utils.py                   # Reproducibility seed and logger settings
-├── requirements.txt               # Dependencies list
-├── main.py                        # Master script for train, evaluate, and Grad-CAM
-└── run_experiments.py             # Script for HPO, Ablations, and comparisons
+│   ├── inference.py               # Single-scan inference & Grad-CAM visualizer CLI
+│   ├── gradcam.py                 # Hook-based Grad-CAM class
+│   ├── visualization.py           # Plotting utilities
+│   ├── metrics.py                 # Scikit-learn metrics calculation
+│   └── utils.py                   # Reproducibility seed, logging, and report builder
+├── tests/                         # Unit tests
+├── requirements.txt               # Python dependencies
+├── main.py                        # CLI for prepare, train, evaluate, gradcam, and features
+└── run_experiments.py             # CLI for HPO, ablations, augmentations, and transfer runs
 ```
 
 ---
 
-## 🛠️ Installation & Setup
+## Installation & Setup
 
-1. **Clone and Navigate**:
+1. **Navigate to the Repository**:
    ```bash
-   git clone https://github.com/yourusername/CerebroNet.git
    cd CerebroNet
    ```
 
@@ -76,62 +81,54 @@ CerebroNet/
 
 ---
 
-## 🚀 Usage Guide
+## Usage Guide
 
 ### 1. Data Preparation
-Prepare the dataset splits and write the statistics report. If no local dataset is found, it automatically generates a high-quality synthetic MRI brain dataset (representing Glioma, Meningioma, Pituitary, and normal scans):
+Prepare the dataset splits and write the statistics report. Pass `--synthetic` to generate synthetic phantom images for pipeline verification:
 ```bash
 python main.py --prepare --synthetic --num_samples 200
 ```
-*Note: To download the public dataset from the web directly, run without the `--synthetic` flag.*
+*Run without `--synthetic` to attempt downloading a real Brain MRI dataset (falling back to synthetic phantoms only if download fails).*
 
 ### 2. Model Training
-Train the custom `CerebroNetCNN` model with default parameters (mixed-precision enabled on CUDA, early stopping enabled):
+Train `CerebroNetCNN` with settings from `configs/base_config.yaml`:
 ```bash
 python main.py --train --model custom --epochs 15
 ```
 
 ### 3. Evaluation & Visual Metrics
-Test the model on the test dataset split, outputting precision, recall, F1, and saving Confusion Matrices, ROC curves, PR curves, and a collage of misclassified scans (Error Analysis):
+Evaluate the saved model checkpoint on the test split, saving Confusion Matrix, ROC curves, PR curves, and an error-analysis collage:
 ```bash
 python main.py --evaluate --model custom
 ```
 
 ### 4. Explainability (Grad-CAM)
-Produce and save Grad-CAM grids (Original Scan, Raw Heatmap, Blended Overlay) for each tumor class from the test set:
+Generate Grad-CAM grids (Original Image, Heatmap, Blended Overlay) for one test sample per class:
 ```bash
 python main.py --gradcam --model custom
 ```
-All outputs are saved to `outputs/gradcam/`.
+Outputs are saved to `outputs/gradcam/`.
 
 ### 5. Intermediate Features Visualization
-Plot learned convolution filters of the first layer and activation feature maps from early layers:
+Plot first-layer convolutional filters and intermediate activation feature maps:
 ```bash
 python main.py --features --model custom
 ```
 Plots are saved to `outputs/features/`.
 
-### 6. Run Complete Experiments Suite
-Execute the entire hyperparameter tuning sweep, ablation study, data augmentation tests, and transfer learning comparisons with a single command:
+### 6. Run Experiments Suite
+Run a quick pipeline smoke test across tuning, ablation, augmentation, and transfer learning:
 ```bash
-python run_experiments.py --epochs 3 --quick_run
+python run_experiments.py --epochs 1 --quick_run
 ```
-*Remove `--quick_run` to execute a comprehensive parameter grid search. All tables and plots are automatically aggregated and formatted into the final research report: `reports/research_report.md`.*
+For full multi-epoch experiments, omit `--quick_run` and pass an appropriate `--epochs` count (e.g., `--epochs 15`). Results are written to `reports/research_report.md` and `reports/augmentation_experiment_report.md`.
 
 ---
 
-## 🧠 Explainability: How Custom Grad-CAM Works
-CerebroNet does not use third-party libraries for Grad-CAM. It registers PyTorch hooks directly:
-1. **Forward Hook**: Captures the final feature map activation tensor $A$ of the target convolutional layer (e.g. Block 4's Conv2d layer).
-2. **Backward Hook**: Intercepts the backpropagated gradient tensor $G = \frac{\partial Y^c}{\partial A}$ representing the importance of each feature map activation pixel for the predicted category $c$.
-3. **Weight Pool**: Averages the gradients over spatial dimensions to get channel importance weights $\alpha_c^k$.
-4. **Relu Blending**: Computes a weighted sum of activation channels, applying a Rectified Linear Unit ($\text{ReLU}$) to retain only positive gradients that enhance tumor visibility:
+## Explainability: How Grad-CAM Works
+CerebroNet registers PyTorch hooks directly on the target convolutional layer:
+1. **Forward Hook**: Captures the feature map activation tensor $A$ of the target convolutional layer (e.g., Block 4's `Conv2d` layer).
+2. **Backward Hook**: Captures the backpropagated gradient tensor $G = \frac{\partial Y^c}{\partial A}$ for target class $c$.
+3. **Channel Weights**: Global-average-pools gradients across spatial dimensions to compute weights $\alpha_c^k$.
+4. **Weighted ReLU Map**: Computes a weighted sum of feature maps followed by $\text{ReLU}$:
    $$L_{\text{Grad-CAM}}^c = \text{ReLU}\left(\sum_k \alpha_c^k A^k\right)$$
-
----
-
-## 📈 Research Summary Preview
-When running evaluations, the framework outputs classification logs. The automatic markdown report compiled in `reports/research_report.md` documents:
-- Performance comparisons between `CerebroNetCNN` and `EfficientNet-B0`/`ResNet50`.
-- The regularizing effect of Batch Normalization and Dropout layers in MRI classification.
-- Detailed anatomical localization heatmaps showing exact coordinate targets for meningiomas, gliomas, and pituitary tumors.

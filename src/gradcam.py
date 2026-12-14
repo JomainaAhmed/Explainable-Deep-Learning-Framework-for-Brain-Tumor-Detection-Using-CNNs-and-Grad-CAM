@@ -167,7 +167,7 @@ def get_last_conv_layer(model_name: str, model: nn.Module) -> nn.Module:
         model: PyTorch model object.
     """
     m_name = model_name.lower()
-    if m_name in ["custom", "cerebronet", "cerebronetcnn", "onconet", "onconetcnn"]:
+    if m_name in ["custom", "cerebronet", "cerebronetcnn"]:
         # CerebroNetCNN: target layer is the convolutional layer inside Block 4
         # self.block4 is a ConvBlock which contains a Sequential: Conv2d -> BatchNorm2d -> ReLU -> MaxPool2d
         return model.block4.block[0]

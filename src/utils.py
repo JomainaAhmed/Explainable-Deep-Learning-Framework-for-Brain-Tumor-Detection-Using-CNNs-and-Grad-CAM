@@ -1,9 +1,10 @@
 import os
+import math
 import random
 import logging
 import numpy as np
 import torch
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,17 @@ def dataframe_to_markdown(df: Any, index: bool = True) -> str:
         return "\n".join(lines)
 
 
+def _wilson_ci(successes: float, total: int, z: float = 1.959963984540054) -> Optional[Tuple[float, float]]:
+    """Computes the Wilson score confidence interval bounds in [0, 1]."""
+    if total <= 0:
+        return None
+    p = max(0.0, min(1.0, successes / total))
+    denom = 1.0 + (z * z) / total
+    center = (p + (z * z) / (2.0 * total)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)) / denom
+    return max(0.0, center - half), min(1.0, center + half)
+
+
 def generate_research_report(
     output_path: str,
     dataset_stats: Dict[str, Any],
@@ -73,7 +85,7 @@ def generate_research_report(
     ablation_results: Optional[Dict[str, Any]] = None,
     transfer_results: Optional[Dict[str, Any]] = None
 ) -> None:
-    """Generates a publication-quality research report summarizing the CEREBRONET framework findings.
+    """Generates a markdown summary report from CEREBRONET evaluation and experiment runs.
 
     Args:
         output_path: Target path to write the markdown report (reports/research_report.md).
@@ -134,19 +146,29 @@ def generate_research_report(
         
         # 5. Evaluation Metrics
         f.write("## 5. Main Model Evaluation Metrics\n")
-        f.write("Below are the metrics achieved on the test dataset split by the custom **CerebroNetCNN** model:\n\n")
-        f.write(f"- **Test Accuracy**: {eval_metrics.get('accuracy', 0.0) * 100:.2f}%\n")
-        f.write(f"- **Macro Precision**: {eval_metrics.get('precision', 0.0) * 100:.2f}%\n")
-        f.write(f"- **Macro Recall**: {eval_metrics.get('recall', 0.0) * 100:.2f}%\n")
-        f.write(f"- **Macro F1 Score**: {eval_metrics.get('f1', 0.0) * 100:.2f}%\n")
-        f.write(f"- **Macro ROC-AUC**: {eval_metrics.get('roc_auc', 0.0) * 100:.2f}%\n\n")
-        
-        f.write("### Per-Class Metrics:\n")
-        f.write("| Class | Precision | Recall | F1 Score | Support |\n")
-        f.write("| :--- | :---: | :---: | :---: | :---: |\n")
-        for cls_name, cls_m in eval_metrics.get("per_class", {}).items():
-            f.write(f"| {cls_name} | {cls_m['precision']*100:.1f}% | {cls_m['recall']*100:.1f}% | {cls_m['f1']*100:.1f}% | {cls_m['support']} |\n")
-        f.write("\n")
+        if not eval_metrics:
+            f.write("No evaluated `CerebroNetCNN` checkpoint metrics were available for this run.\n\n")
+        else:
+            per_class = eval_metrics.get("per_class", {})
+            total_support = sum(int(m.get("support", 0)) for m in per_class.values())
+            acc = float(eval_metrics.get("accuracy", 0.0))
+            acc_ci = _wilson_ci(acc * total_support, total_support) if total_support > 0 else None
+            ci_str = f" (N={total_support}; 95% Wilson CI: [{acc_ci[0]*100:.2f}%, {acc_ci[1]*100:.2f}%])" if acc_ci else ""
+
+            f.write("Below are the metrics achieved on the test dataset split by the custom **CerebroNetCNN** model:\n\n")
+            f.write(f"- **Test Accuracy**: {acc * 100:.2f}%{ci_str}\n")
+            f.write(f"- **Macro Precision**: {eval_metrics.get('precision', 0.0) * 100:.2f}%\n")
+            f.write(f"- **Macro Recall**: {eval_metrics.get('recall', 0.0) * 100:.2f}%\n")
+            f.write(f"- **Macro F1 Score**: {eval_metrics.get('f1', 0.0) * 100:.2f}%\n")
+            f.write(f"- **Macro ROC-AUC**: {eval_metrics.get('roc_auc', 0.0) * 100:.2f}%\n\n")
+
+            if per_class:
+                f.write("### Per-Class Metrics:\n")
+                f.write("| Class | Precision | Recall | F1 Score | Support |\n")
+                f.write("| :--- | :---: | :---: | :---: | :---: |\n")
+                for cls_name, cls_m in per_class.items():
+                    f.write(f"| {cls_name} | {cls_m['precision']*100:.1f}% | {cls_m['recall']*100:.1f}% | {cls_m['f1']*100:.1f}% | {cls_m['support']} |\n")
+                f.write("\n")
         
         # 6. Hyperparameter Tuning Results
         if hp_tuning_results:
@@ -169,11 +191,24 @@ def generate_research_report(
             for model_key, res in ablation_results.items():
                 f.write(f"| {res['name']} | {res['val_accuracy']*100:.1f}% | {res['val_f1']*100:.1f}% | {res['val_loss']:.4f} |\n")
             f.write("\n")
-            f.write("### Analysis:\n")
-            f.write("- **Without Batch Normalization**: Often leads to slower convergence and gradient stagnation, resulting in suboptimal performance.\n")
-            f.write("- **Without Dropout**: Results in higher training accuracy but poorer generalization on validation/test splits due to overfitting.\n")
-            f.write("- **Without Data Augmentation**: Limits the variety of training samples, causing the model to overfit to specific MRI patterns.\n")
-            f.write("- **Full Architecture**: Achieves the most robust balance, matching high generalization scores with lower loss.\n\n")
+            f.write("### Measured Summary:\n")
+            best_ab = max(ablation_results.values(), key=lambda r: r.get("val_f1", 0.0))
+            f.write(
+                f"- **Top measured variant**: `{best_ab['name']}` "
+                f"(val_accuracy={best_ab['val_accuracy']*100:.1f}%, "
+                f"val_f1={best_ab['val_f1']*100:.1f}%, "
+                f"val_loss={best_ab['val_loss']:.4f}).\n"
+            )
+            expected_variants = {
+                "model_a": "No BatchNorm",
+                "model_b": "No Dropout",
+                "model_c": "No Data Aug",
+                "model_d": "Full Architecture",
+            }
+            skipped = [name for key, name in expected_variants.items() if key not in ablation_results]
+            if skipped:
+                f.write(f"- **Not executed in this run**: {', '.join(skipped)}.\n")
+            f.write("\n")
             
         # 8. Transfer Learning Comparison
         if transfer_results:
@@ -187,11 +222,11 @@ def generate_research_report(
             
         # 9. Explainability Results (Grad-CAM)
         f.write("## 9. Explainability Results (Grad-CAM)\n")
-        f.write("Grad-CAM was applied to the last convolutional layer. The activation map reveals:\n")
-        f.write("- **Glioma**: Activation spreads over the large infiltrative region, showing the model captures both core and surrounding edema.\n")
-        f.write("- **Meningioma**: Gradients peak sharply on the circular dural boundary, validating that the model isolates the extra-axial mass.\n")
-        f.write("- **Pituitary**: Focus is centered at the bottom skull region, showing proper anatomical localization.\n")
-        f.write("- **No Tumor**: Heatmaps show diffuse, flat low-intensity activations across general brain ventricles, rather than focused attention.\n\n")
+        f.write(
+            "Grad-CAM overlays (when generated via `python main.py --gradcam`) are saved under "
+            "`outputs/gradcam/`. Inspect each generated heatmap directly against the input scan and "
+            "predicted class rather than assuming localization from class labels.\n\n"
+        )
         
         # 10. Limitations
         f.write("## 10. Limitations\n")
